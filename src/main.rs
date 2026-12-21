@@ -58,7 +58,7 @@ fn main() -> Result<()> {
 
     // (12.30) Without a window, the engine runs on this thread until it stops.
     if !show_window {
-        return remapper::run(config, None);
+        return remapper::run(config, config_path.into(), None);
     }
 
     // (12.31) With a window, the engine runs on its own thread and the window on this one:
@@ -68,7 +68,9 @@ fn main() -> Result<()> {
     let view = Arc::new(Mutex::new(remapper::View::default()));
     let for_engine = Arc::clone(&view);
     std::thread::spawn(move || {
-        if let Err(e) = remapper::run(config, Some(for_engine)) {
+        // (15.13) If the engine stops with an error, end the whole program: a window that
+        // shows a dead controller would only mislead.
+        if let Err(e) = remapper::run(config, config_path.into(), Some(for_engine)) {
             eprintln!("Error: {e:#}");
             std::process::exit(1);
         }

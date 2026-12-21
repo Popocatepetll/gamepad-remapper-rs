@@ -1,6 +1,7 @@
 //! (11.2) The engine: opens the devices, creates the virtual pad and runs the event loop.
 //! It also talks to the window, when there is one, through a shared View.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -31,13 +32,16 @@ pub struct View {
     // (14.24) One line of news for the window: what was learned, saved or reset, or what
     // went wrong.
     pub message: String,
+    // (15.14) Requests from the window's buttons. The engine does the work on its own
+    // thread and clears the flag.
+    pub save_requested: bool,
 }
 
 /// (11.6) The View behind a lock, shared by the engine thread and the window thread.
 pub type SharedView = Arc<Mutex<View>>;
 
 /// (11.7) Run the remapper until an error stops it. `view` is None without a window.
-pub fn run(mut config: Config, view: Option<SharedView>) -> Result<()> {
+pub fn run(mut config: Config, config_path: PathBuf, view: Option<SharedView>) -> Result<()> {
     // (11.8) Say what was read from the config, one line per device.
     for input in &config.inputs {
         log::info!(
@@ -105,13 +109,14 @@ pub fn run(mut config: Config, view: Option<SharedView>) -> Result<()> {
                         learn_key(view, &mut config, slot, code, device, &mut state);
                     }
                 }
-                // (11.17) Time for a report: acknowledge the tick, send the state, and show
-                // it in the window if there is one.
+                // (15.15) Time for a report: acknowledge the tick, send the state, update
+                // the window, and carry out any request from it.
                 Source::Timer => {
                     timer.acknowledge();
                     pad.send_report(&sinput::build_input_report(&state))?;
                     if let Some(view) = &view {
                         publish(view, &state, &devices);
+                        save_if_asked(view, &config, &config_path);
                     }
                     // (11.18) Gyro movement has been reported, so start counting again from
                     // zero.
@@ -138,6 +143,22 @@ fn publish(view: &SharedView, state: &ControllerState, devices: &[Option<InputDe
     view.yaw += i64::from(state.axis(Axis::YawDiff));
     view.pitch += i64::from(state.axis(Axis::PitchDiff));
     view.connected = devices.iter().map(Option::is_some).collect();
+}
+
+/// (15.16) If the window asked for a save, write the config back to its file and say how it
+/// went.
+fn save_if_asked(view: &SharedView, config: &Config, path: &PathBuf) {
+    let mut view = view.lock().unwrap();
+    // (15.17) take() reads the flag and clears it in one step, so a request is handled
+    // exactly once.
+    if !std::mem::take(&mut view.save_requested) {
+        return;
+    }
+    view.message = match config.save(path) {
+        Ok(()) => format!("saved to {}", path.display()),
+        Err(e) => format!("could not save: {e:#}"),
+    };
+    log::info!("{}", view.message);
 }
 
 /// (14.26) Bind the key just pressed to the button the window is waiting for, and rebuild

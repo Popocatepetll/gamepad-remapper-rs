@@ -4,13 +4,13 @@
 
 use std::collections::BTreeSet;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::state::{Axis, AxisRange, Button, ControllerState};
 
 /// (3.52) What kind of pad the game should believe it sees. The number goes into byte 4 of
 /// the features answer, so the values are the specification's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[repr(u8)]
 pub enum PhysicalType {
@@ -32,7 +32,7 @@ pub enum PhysicalType {
 
 /// (3.53) How the game should label the face buttons (A/B/X/Y, shapes, ...). It goes into
 /// the top three bits of byte 5 of the features answer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[repr(u8)]
 pub enum FaceStyle {

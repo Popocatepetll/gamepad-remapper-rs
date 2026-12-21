@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::codes;
 use crate::sinput::{EnabledFeatures, FaceStyle, Feature, OutputConfig, PhysicalType};
@@ -15,7 +15,7 @@ use crate::state::{Axis, AxisRange, Button};
 /// (3.20) The whole file. physical_type, face_style and serial describe the virtual pad to
 /// games, gyro_max tells them how fast the gyro can turn (degrees per second), and inputs
 /// lists the real devices to merge.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct Config {
     pub physical_type: PhysicalType,
     pub face_style: FaceStyle,
@@ -27,20 +27,20 @@ pub struct Config {
 /// (3.21) One real device. source is the path of its event file, best taken from
 /// /dev/input/by-id so it survives being plugged into another port. keys and axes may be
 /// left out of the file, which means an empty list.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct InputConfig {
     pub source: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<KeyEntry>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub axes: Vec<AxisEntry>,
 }
 
 /// (3.22) One line like ["BTN_SOUTH", "south"]: when the device reports key 0x130, press
 /// south. The file holds a name, but we keep the number, because that is what the device
 /// sends.
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(try_from = "(String, Button)")]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[serde(try_from = "(String, Button)", into = "(String, Button)")]
 pub struct KeyEntry {
     pub code: u16,
     pub button: Button,
@@ -57,6 +57,15 @@ impl TryFrom<(String, Button)> for KeyEntry {
     }
 }
 
+/// (15.1) The way back, for saving: the code becomes the kernel's name again. A code with
+/// no name (possible after learning a key in the window) is written as KEY_<number>.
+impl From<KeyEntry> for (String, Button) {
+    fn from(entry: KeyEntry) -> (String, Button) {
+        let name = codes::key_name(entry.code).map_or_else(|| format!("KEY_{}", entry.code), str::to_string);
+        (name, entry.button)
+    }
+}
+
 /// (3.24) Abs axes report where something is (a stick), Rel axes report how far it moved (a
 /// mouse). Their codes overlap, so we must remember which kind a code is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,8 +77,8 @@ pub enum AxisKind {
 /// (3.25) One axis line, ["ABS_X", "lthumb_x"] or with a range of its own, ["REL_X",
 /// "yaw_diff", 1023, -1023]. Without a range, an Abs axis asks the device for its range and
 /// a Rel axis is taken as already on our scale.
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(try_from = "Vec<serde_json::Value>")]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[serde(try_from = "Vec<serde_json::Value>", into = "Vec<serde_json::Value>")]
 pub struct AxisEntry {
     pub kind: AxisKind,
     pub code: u16,
@@ -119,11 +128,38 @@ impl TryFrom<Vec<serde_json::Value>> for AxisEntry {
     }
 }
 
+/// (15.2) The way back, for saving: the code becomes its kernel name again, and the range
+/// is written only if the file had one.
+impl From<AxisEntry> for Vec<serde_json::Value> {
+    fn from(entry: AxisEntry) -> Vec<serde_json::Value> {
+        let name = match entry.kind {
+            AxisKind::Abs => codes::abs_axis_name(entry.code),
+            AxisKind::Rel => codes::rel_axis_name(entry.code),
+        };
+        let mut items = vec![
+            serde_json::json!(name.unwrap_or("ABS_X")),
+            serde_json::to_value(entry.axis).unwrap(),
+        ];
+        if let Some(range) = entry.src {
+            items.push(range.min.into());
+            items.push(range.max.into());
+        }
+        items
+    }
+}
+
 /// (3.31) The serial number the virtual pad reports: twelve hex digits in the file, six
 /// bytes in memory.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "String")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct Serial(pub [u8; 6]);
+
+/// (15.3) Six bytes back to twelve lowercase hex digits, for saving.
+impl From<Serial> for String {
+    fn from(serial: Serial) -> String {
+        serial.0.iter().map(|b| format!("{b:02x}")).collect()
+    }
+}
 
 /// (3.32) Twelve hex digits to six bytes. Anything else is refused with the text quoted.
 impl TryFrom<String> for Serial {
@@ -144,6 +180,36 @@ impl TryFrom<String> for Serial {
     }
 }
 
+/// (15.4) serde_json's pretty printer puts every item of a list on its own line, so one key
+/// pair takes four lines. This puts each innermost list back on one line, so a saved file
+/// still reads like the one written by hand.
+fn one_line_pairs(pretty: &str) -> String {
+    let mut out = Vec::new();
+    let mut lines = pretty.lines();
+    while let Some(line) = lines.next() {
+        // (15.5) A line that is only "[" opens a list of plain values (a pair). Anything
+        // else is copied as it is.
+        if line.trim() != "[" {
+            out.push(line.to_string());
+            continue;
+        }
+        let indent = &line[..line.len() - line.trim_start().len()];
+        let mut items = Vec::new();
+        let mut closing = "]";
+        // (15.6) Collect the items up to the closing bracket, then write them on a single
+        // line.
+        for inner in lines.by_ref() {
+            if inner.trim_start().starts_with(']') {
+                closing = inner.trim();
+                break;
+            }
+            items.push(inner.trim().trim_end_matches(',').to_string());
+        }
+        out.push(format!("{indent}[{}{closing}", items.join(", ")));
+    }
+    out.join("\n")
+}
+
 impl Config {
     /// (3.34) Read and check a config file. The error says which file, and the parse error
     /// under it says what and where.
@@ -152,6 +218,18 @@ impl Config {
         let text = fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
         let config = Config::parse(&text).with_context(|| format!("bad config {}", path.display()))?;
         Ok(config)
+    }
+
+    /// (15.7) Write the config back to a file, with kernel names and tidy pairs.
+    pub fn save(&self, path: impl AsRef<Path>) -> Result<()> {
+        let path = path.as_ref();
+        let text = one_line_pairs(&serde_json::to_string_pretty(self)?);
+        // (15.8) Write a temporary file and rename it over the real one. A rename is all or
+        // nothing, so a crash half way cannot leave a broken config behind.
+        let temporary = path.with_extension("json.tmp");
+        fs::write(&temporary, text + "\n").with_context(|| format!("cannot write {}", temporary.display()))?;
+        fs::rename(&temporary, path).with_context(|| format!("cannot replace {}", path.display()))?;
+        Ok(())
     }
 
     /// (3.35) Parse a config from text. Kept apart from load so tests can feed it strings.
@@ -293,6 +371,41 @@ mod tests {
         let before = config.inputs[0].keys.len();
         config.assign_key(0, 0x130, Button::South);
         assert_eq!(config.inputs[0].keys.len(), before);
+    }
+
+    /// (15.9) Round trip: write a config out, read it back, and nothing has changed.
+    #[test]
+    fn a_saved_config_reads_back_the_same() {
+        for example in [EXAMPLE, include_str!("../configs/xbox-style.json")] {
+            let config = Config::parse(example).unwrap();
+            let written = serde_json::to_string_pretty(&config).unwrap();
+            let again = Config::parse(&written).unwrap();
+            assert_eq!(serde_json::to_string(&config).unwrap(), serde_json::to_string(&again).unwrap());
+            assert_eq!(again.derive_features(), config.derive_features());
+        }
+    }
+
+    /// (15.10) The tidied file has each pair on one line and still reads back the same.
+    #[test]
+    fn pairs_are_put_back_on_one_line() {
+        let config = Config::parse(EXAMPLE).unwrap();
+        let tidy = one_line_pairs(&serde_json::to_string_pretty(&config).unwrap());
+        assert!(tidy.contains(r#"["BTN_SOUTH", "south"],"#), "{tidy}");
+        assert!(tidy.contains(r#"["REL_X", "yaw_diff", 1023, -1023],"#), "{tidy}");
+        let again = Config::parse(&tidy).unwrap();
+        assert_eq!(again.derive_features(), config.derive_features());
+        assert_eq!(again.inputs[2].axes[0].src, config.inputs[2].axes[0].src);
+    }
+
+    /// (15.11) A saved file holds names, not numbers, keeps the mouse's range, and writes
+    /// the serial as hex.
+    #[test]
+    fn saving_uses_the_kernel_names_and_keeps_ranges() {
+        let text = serde_json::to_string(&Config::parse(EXAMPLE).unwrap()).unwrap();
+        assert!(text.contains(r#"["BTN_SOUTH","south"]"#), "{text}");
+        assert!(text.contains(r#"["REL_X","yaw_diff",1023,-1023]"#), "{text}");
+        assert!(text.contains(r#""serial":"cafef00dffff""#), "{text}");
+        assert!(text.contains(r#""physical_type":"nintendo_switch_pro""#), "{text}");
     }
 
     /// (3.42) The mouse line is a relative axis with its own backwards range, while the

@@ -89,7 +89,15 @@ impl eframe::App for PadWindow {
                 None if message.is_empty() => "Click a button, then press the key you want for it".to_string(),
                 None => message.clone(),
             };
-            ui.label(egui::RichText::new(hint).color(if learning.is_some() { LEARNING } else { Color32::GRAY }));
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(hint).color(if learning.is_some() { LEARNING } else { Color32::GRAY }));
+                // (15.12) The buttons only raise a flag. The engine sees it on its next
+                // tick and does the work, so the file is written by the thread that owns
+                // the config.
+                if ui.button("Save config").clicked() {
+                    self.view.lock().unwrap().save_requested = true;
+                }
+            });
 
             // (12.10) The rest of the window is the pad's drawing.
             let (_, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::hover());
