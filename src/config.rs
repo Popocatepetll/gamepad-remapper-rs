@@ -246,6 +246,17 @@ mod tests {
         assert_eq!(axes[4].code, 2);
     }
 
+    /// (13.1) The xpad driver reports the X button as BTN_X, which the kernel defines as
+    /// BTN_NORTH. The Xbox config swaps north and west so X and Y end up where they are
+    /// printed.
+    #[test]
+    fn on_an_xbox_pad_btn_north_is_the_left_button() {
+        let config = Config::parse(include_str!("../configs/xbox-style.json")).unwrap();
+        let button_for = |code: u16| config.inputs[0].keys.iter().find(|k| k.code == code).unwrap().button;
+        assert_eq!(button_for(0x133), Button::West, "BTN_NORTH, pressed by X");
+        assert_eq!(button_for(0x134), Button::North, "BTN_WEST, pressed by Y");
+    }
+
     /// (3.42) The mouse line is a relative axis with its own backwards range, while the
     /// pad's sticks have none and will ask the device.
     #[test]
