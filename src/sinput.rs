@@ -242,6 +242,102 @@ pub fn build_features_payload(
     payload
 }
 
+/// (8.3) The HID report descriptor: the table of contents that tells the system what each
+/// byte of each report means. It is the descriptor from the SInput specification, so a game
+/// that knows SInput can read our reports. Each line is one item, decoded beside it.
+pub const HID_DESCRIPTOR: &[u8] = &[
+    0x05, 0x01, // (8.4) Usage Page: Generic Desktop
+    0x09, 0x05, // (8.5) Usage: Gamepad
+    0xA1, 0x01, // (8.6) Collection: Application (closed by the last item)
+
+    // (8.7) Report 1 is the main gamepad report, 64 bytes, sent about once a millisecond.
+    0x85, 0x01, // (8.8) Report ID 1, byte 0 of the main report
+
+    // (8.9) Two vendor bytes the SInput report keeps for plug status and charge. We leave
+    // them 0.
+    0x06, 0x00, 0xFF, // (8.10) Usage Page: vendor defined
+    0x09, 0x01, // (8.11) Usage: vendor 1
+    0x15, 0x00, // (8.12) Logical Minimum 0
+    0x25, 0xFF, // (8.13) Logical Maximum 255
+    0x75, 0x08, // (8.14) Report Size 8 bits
+    0x95, 0x02, // (8.15) Report Count 2
+    0x81, 0x02, // (8.16) Input: bytes 1 and 2 (plug status, charge)
+
+    // (8.17) 32 buttons, one bit each. button_bit says which bit is ours for which button.
+    0x05, 0x09, // (8.18) Usage Page: Button
+    0x19, 0x01, // (8.19) Usage Minimum: button 1
+    0x29, 0x20, // (8.20) Usage Maximum: button 32
+    0x15, 0x00, // (8.21) Logical Minimum 0
+    0x25, 0x01, // (8.22) Logical Maximum 1
+    0x75, 0x01, // (8.23) Report Size 1 bit
+    0x95, 0x20, // (8.24) Report Count 32
+    0x81, 0x02, // (8.25) Input: bytes 3 to 6, one bit per button
+
+    // (8.26) Six 16-bit axes: both sticks, then both triggers.
+    0x05, 0x01, // (8.27) Usage Page: Generic Desktop
+    0x09, 0x30, // (8.28) Usage X: left stick x, bytes 7-8
+    0x09, 0x31, // (8.29) Usage Y: left stick y, bytes 9-10
+    0x09, 0x32, // (8.30) Usage Z: right stick x, bytes 11-12
+    0x09, 0x35, // (8.31) Usage Rz: right stick y, bytes 13-14
+    0x09, 0x33, // (8.32) Usage Rx: left trigger, bytes 15-16
+    0x09, 0x34, // (8.33) Usage Ry: right trigger, bytes 17-18
+    0x16, 0x00, 0x80, // (8.34) Logical Minimum -32768
+    0x26, 0xFF, 0x7F, // (8.35) Logical Maximum 32767
+    0x75, 0x10, // (8.36) Report Size 16 bits
+    0x95, 0x06, // (8.37) Report Count 6
+    0x81, 0x02, // (8.38) Input: the six values above
+
+    // (8.39) Everything after the axes is vendor defined: the motion data and padding.
+    0x06, 0x00, 0xFF, // (8.40) Usage Page: vendor defined, for the motion data
+
+    0x09, 0x20, // (8.41) Usage: vendor 0x20, motion timestamp in microseconds
+    0x15, 0x00, // (8.42) Logical Minimum 0
+    0x26, 0xFF, 0xFF, // (8.43) Logical Maximum 65535
+    0x75, 0x20, // (8.44) Report Size 32 bits
+    0x95, 0x01, // (8.45) Report Count 1
+    0x81, 0x02, // (8.46) Input: bytes 19 to 22
+
+    // (8.47) Motion: three accelerometer values in G and three gyroscope values in degrees
+    // per second.
+    0x09, 0x21, // (8.48) Usage: vendor 0x21, accelerometer x y z then gyroscope x y z
+    0x16, 0x00, 0x80, // (8.49) Logical Minimum -32768
+    0x26, 0xFF, 0x7F, // (8.50) Logical Maximum 32767
+    0x75, 0x10, // (8.51) Report Size 16 bits
+    0x95, 0x06, // (8.52) Report Count 6
+    0x81, 0x02, // (8.53) Input: bytes 23 to 34
+
+    // (8.54) Padding, so that report 1 is 64 bytes long in total.
+    0x09, 0x22, // (8.55) Usage: vendor 0x22, reserved
+    0x15, 0x00, // (8.56) Logical Minimum 0
+    0x26, 0xFF, 0x00, // (8.57) Logical Maximum 255
+    0x75, 0x08, // (8.58) Report Size 8 bits
+    0x95, 0x1D, // (8.59) Report Count 29
+    0x81, 0x02, // (8.60) Input: bytes 35 to 63, padding up to 64
+
+    // (8.61) Report 2 is a 64 byte command report from the controller to the game. Our
+    // answer to the features request travels in it.
+    0x85, 0x02, // (8.62) Report ID 2
+    0x09, 0x23, // (8.63) Usage: vendor 0x23
+    0x15, 0x00, // (8.64) Logical Minimum 0
+    0x26, 0xFF, 0x00, // (8.65) Logical Maximum 255
+    0x75, 0x08, // (8.66) Report Size 8 bits
+    0x95, 0x3F, // (8.67) Report Count 63, so 64 bytes with the id
+    0x81, 0x02, // (8.68) Input
+
+    // (8.69) Report 3 is the command report a game sends us. uhid.rs answers the features
+    // request that comes this way and ignores the rest.
+    0x85, 0x03, // (8.70) Report ID 3
+    0x09, 0x24, // (8.71) Usage: vendor 0x24
+    0x15, 0x00, // (8.72) Logical Minimum 0
+    0x26, 0xFF, 0x00, // (8.73) Logical Maximum 255
+    0x75, 0x08, // (8.74) Report Size 8 bits
+    0x95, 0x2F, // (8.75) Report Count 47, so 48 bytes with the id
+    0x91, 0x02, // (8.76) Output: what a game sends us
+
+    0xC0, // (8.77) End Collection
+
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -272,6 +368,55 @@ mod tests {
             0xCA, 0xFE, 0xF0, 0x0D, 0xFF, 0xFF, // (4.35) serial cafef00dffff
         ];
         assert_eq!(payload, expected);
+    }
+
+    /// (8.78) A tiny descriptor reader for the test below: walks the items and adds up size
+    /// times count for every Input item, per report id.
+    fn input_bits_per_report(descriptor: &[u8]) -> Vec<(u8, usize)> {
+        let (mut report_id, mut size, mut count) = (0u8, 0usize, 0usize);
+        let mut reports: Vec<(u8, usize)> = Vec::new();
+        let mut at = 0;
+        while at < descriptor.len() {
+            let prefix = descriptor[at];
+            // (8.79) The low two bits of an item's first byte give its data length: 0, 1,
+            // 2, or 3 meaning 4.
+            let data_len = match prefix & 3 {
+                3 => 4,
+                n => n as usize,
+            };
+            let mut data = 0usize;
+            for (i, byte) in descriptor[at + 1..at + 1 + data_len].iter().enumerate() {
+                data |= (*byte as usize) << (8 * i);
+            }
+            // (8.80) The rest of the first byte says which item it is: Report ID, Report
+            // Size, Report Count, or Input.
+            match prefix & 0xFC {
+                0x84 => report_id = data as u8,
+                0x74 => size = data,
+                0x94 => count = data,
+                0x80 => {
+                    match reports.iter_mut().find(|(id, _)| *id == report_id) {
+                        Some((_, bits)) => *bits += size * count,
+                        None => reports.push((report_id, size * count)),
+                    }
+                }
+                _ => {}
+            }
+            at += 1 + data_len;
+        }
+        reports
+    }
+
+    /// (8.81) The descriptor must describe exactly the 64 bytes build_input_report writes,
+    /// or a game would read our bytes in the wrong places.
+    #[test]
+    fn the_descriptor_promises_the_report_we_build() {
+        let reports = input_bits_per_report(HID_DESCRIPTOR);
+        let main_report_bytes = reports[0].1 / 8 + 1;
+        assert_eq!(reports[0].0, 1);
+        assert_eq!(main_report_bytes, INPUT_REPORT_SIZE);
+        assert_eq!(reports[1].0, 2);
+        assert_eq!(reports[1].1 / 8 + 1, 64);
     }
 
     /// (4.36) At rest: no buttons, sticks centred, triggers at the bottom of the scale, and

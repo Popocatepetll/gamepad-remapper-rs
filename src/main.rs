@@ -10,6 +10,7 @@ mod event_loop;
 mod input_device;
 mod sinput;
 mod state;
+mod uhid;
 
 use std::time::Duration;
 
@@ -18,6 +19,7 @@ use anyhow::{Result, bail};
 use event_loop::{EventLoop, Source, Timer};
 use input_device::{InputDevice, Poll};
 use state::ControllerState;
+use uhid::VirtualPad;
 
 fn main() -> Result<()> {
     // (1.2) Log at info level unless RUST_LOG says otherwise; RUST_LOG=debug shows the
@@ -58,6 +60,12 @@ fn main() -> Result<()> {
     // virtual pad needs it.
     let event_loop = EventLoop::new()?;
 
+    // (8.1) The virtual pad first: it exists even while no real device is plugged in, so a
+    // game never sees it disappear.
+    let mut pad = VirtualPad::create(&config)?;
+    event_loop.register(pad.fd(), Source::Uhid)?;
+    log::info!("virtual gamepad created");
+
     // (7.30) One slot per config input, in config order. None while that device is
     // unplugged. A slot's number is also its epoll Source and its index in config.inputs.
     let mut devices: Vec<Option<InputDevice>> = Vec::new();
@@ -81,9 +89,6 @@ fn main() -> Result<()> {
     event_loop.register(timer.fd(), Source::Timer)?;
 
     let mut state = ControllerState::new();
-    // (7.33) Until the virtual pad exists (step 8), the report is printed, and only when it
-    // changes.
-    let mut last_report = sinput::build_input_report(&state);
 
     loop {
         // (7.34) Sleep until something is ready, then handle each ready source.
@@ -103,17 +108,14 @@ fn main() -> Result<()> {
                 // stays ready and epoll wakes us at once, over and over.
                 Source::Timer => {
                     timer.acknowledge();
-                    let report = sinput::build_input_report(&state);
-                    if report != last_report {
-                        println!("{report:?}");
-                        last_report = report;
-                    }
+                    pad.send_report(&sinput::build_input_report(&state))?;
                     // (7.38) Gyro movement has been reported, so start counting again from
                     // zero.
                     state.clear_motion();
                 }
-                // (7.39) Nothing creates these sources yet.
-                Source::Uhid | Source::Inotify => {}
+                // (8.2) A game wrote to the virtual pad, usually to ask what it can do.
+                Source::Uhid => pad.handle_requests()?,
+                Source::Inotify => {}
             }
         }
     }
