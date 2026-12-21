@@ -97,6 +97,9 @@ impl eframe::App for PadWindow {
                 if ui.button("Save config").clicked() {
                     self.view.lock().unwrap().save_requested = true;
                 }
+                if ui.button("Reset").on_hover_text("Forget what you changed and read the config file again").clicked() {
+                    self.view.lock().unwrap().reset_requested = true;
+                }
             });
 
             // (12.10) The rest of the window is the pad's drawing.

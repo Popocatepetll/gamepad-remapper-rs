@@ -256,6 +256,14 @@ impl Config {
         self.inputs[slot].keys.push(KeyEntry { code, button });
     }
 
+    /// (16.1) True if both configs list the same device paths in the same order. Open
+    /// devices are matched to the config by position, so only then may one config replace
+    /// the other while the program runs.
+    pub fn same_devices(&self, other: &Config) -> bool {
+        self.inputs.len() == other.inputs.len()
+            && self.inputs.iter().zip(&other.inputs).all(|(a, b)| a.source == b.source)
+    }
+
     /// (4.1) The part of the config that describes the virtual pad.
     pub fn output_config(&self) -> OutputConfig {
         OutputConfig {
@@ -362,6 +370,16 @@ mod tests {
         assert_eq!(keys.iter().filter(|k| k.code == 0x137).count(), 1, "a key means one thing");
         assert!(!keys.iter().any(|k| k.code == 0x130));
         assert!(!keys.iter().any(|k| k.button == Button::RightBumper));
+    }
+
+    /// (16.2) Same file twice matches, a file with other devices does not.
+    #[test]
+    fn a_config_can_only_be_swapped_for_one_with_the_same_devices() {
+        let a = Config::parse(include_str!("../configs/xbox-style.json")).unwrap();
+        let b = Config::parse(include_str!("../configs/xbox-style.json")).unwrap();
+        let other = Config::parse(EXAMPLE).unwrap();
+        assert!(a.same_devices(&b));
+        assert!(!a.same_devices(&other), "different devices");
     }
 
     /// (14.12) Repeating an assignment must not add a second copy of the key.
