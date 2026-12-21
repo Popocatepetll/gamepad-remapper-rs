@@ -1,0 +1,11 @@
+[package]
+name = "gamepad-remapper"
+version = "0.1.0"
+edition = "2024"
+description = "Turn several Linux input devices into one virtual gamepad"
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+env_logger = "0.11"
+log = "0.4"
