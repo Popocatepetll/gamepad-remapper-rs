@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
 use crate::codes;
-use crate::sinput::{EnabledFeatures, FaceStyle, Feature, PhysicalType};
+use crate::sinput::{EnabledFeatures, FaceStyle, Feature, OutputConfig, PhysicalType};
 use crate::state::{Axis, AxisRange, Button};
 
 /// (3.20) The whole file. physical_type, face_style and serial describe the virtual pad to
@@ -163,6 +163,15 @@ impl Config {
             bail!("the config lists no inputs, so there is nothing to merge");
         }
         Ok(config)
+    }
+
+    /// (4.1) The part of the config that describes the virtual pad.
+    pub fn output_config(&self) -> OutputConfig {
+        OutputConfig {
+            physical_type: self.physical_type,
+            face_style: self.face_style,
+            serial: self.serial.0,
+        }
     }
 
     /// (3.37) Work out what the virtual pad has, from what the inputs map. A pad with no
