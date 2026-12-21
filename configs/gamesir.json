@@ -1,0 +1,51 @@
+{
+    "physical_type": "nintendo_switch_pro",
+    "face_style": "hid",
+    "gyro_max": 2800,
+    "serial": "cafef00dffff",
+    "inputs": [
+        {
+            "source": "/dev/input/by-id/usb-3537_GameSir-G7_Pro-event-joystick",
+            "keys": [
+                ["BTN_SOUTH", "south"],
+                ["BTN_EAST", "east"],
+                ["BTN_NORTH", "west"],
+                ["BTN_WEST", "north"],
+                ["BTN_TL", "left_bumper"],
+                ["BTN_TR", "right_bumper"],
+                ["BTN_SELECT", "select"],
+                ["BTN_START", "start"],
+                ["BTN_MODE", "mode"],
+                ["BTN_THUMBL", "left_stick"],
+                ["BTN_THUMBR", "right_stick"]
+            ],
+            "axes": [
+                ["ABS_X", "lthumb_x"],
+                ["ABS_Y", "lthumb_y"],
+                ["ABS_Z", "rthumb_x"],
+                ["ABS_RZ", "rthumb_y"],
+                ["ABS_GAS", "rt"],
+                ["ABS_BRAKE", "lt"],
+                ["ABS_HAT0X", "dpad_x"],
+                ["ABS_HAT0Y", "dpad_y"]
+            ]
+        },
+        {
+            "source": "/dev/input/by-id/usb-3537_GameSir-G7_Pro-if01-event-kbd",
+            "keys": [
+                ["KEY_1", "l4"],
+                ["KEY_2", "r4"],
+                ["KEY_3", "l5"],
+                ["KEY_4", "r5"],
+                ["KEY_5", "share"]
+            ]
+        },
+        {
+            "source": "/dev/input/by-id/usb-3537_GameSir-G7_Pro-if01-event-mouse",
+            "axes": [
+                ["REL_X", "yaw_diff", 1023, -1023],
+                ["REL_Y", "pitch_diff", -1023, 1023]
+            ]
+        }
+    ]
+}

@@ -2,10 +2,13 @@
 //! controller. Input devices are translated into these types, and the virtual device is
 //! built from them, so nothing else needs to know what a particular pad calls things.
 
+use serde::Deserialize;
+
 /// (2.2) Every button the virtual controller has. Face buttons are named by where they sit
 /// (south is the bottom one, A on an Xbox pad), so the names hold for any brand of pad. The
 /// order matters: a button's position in this list is its bit in ControllerState.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Button {
     North,
     South,
@@ -52,11 +55,16 @@ impl Button {
 /// (2.4) Everything that has a value on a scale instead of on or off. The serde renames
 /// keep the names the config file uses (lthumb_x and friends) while the Rust names stay
 /// readable.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Axis {
+    #[serde(rename = "lthumb_x")]
     LeftThumbX,
+    #[serde(rename = "lthumb_y")]
     LeftThumbY,
+    #[serde(rename = "rthumb_x")]
     RightThumbX,
+    #[serde(rename = "rthumb_y")]
     RightThumbY,
     Lt,
     Rt,

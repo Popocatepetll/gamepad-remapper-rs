@@ -1,0 +1,310 @@
+//! (3.19) The settings file: which devices to read, what each of their keys and axes means,
+//! and what the finished controller should claim to be. Every check happens while reading,
+//! so a config that loads is a config the rest of the program can trust.
+
+use std::fs;
+use std::path::Path;
+
+use anyhow::{Context, Result, bail};
+use serde::Deserialize;
+
+use crate::codes;
+use crate::sinput::{EnabledFeatures, FaceStyle, Feature, PhysicalType};
+use crate::state::{Axis, AxisRange, Button};
+
+/// (3.20) The whole file. physical_type, face_style and serial describe the virtual pad to
+/// games, gyro_max tells them how fast the gyro can turn (degrees per second), and inputs
+/// lists the real devices to merge.
+#[derive(Debug, Deserialize)]
+pub struct Config {
+    pub physical_type: PhysicalType,
+    pub face_style: FaceStyle,
+    pub gyro_max: u16,
+    pub serial: Serial,
+    pub inputs: Vec<InputConfig>,
+}
+
+/// (3.21) One real device. source is the path of its event file, best taken from
+/// /dev/input/by-id so it survives being plugged into another port. keys and axes may be
+/// left out of the file, which means an empty list.
+#[derive(Debug, Deserialize)]
+pub struct InputConfig {
+    pub source: String,
+    #[serde(default)]
+    pub keys: Vec<KeyEntry>,
+    #[serde(default)]
+    pub axes: Vec<AxisEntry>,
+}
+
+/// (3.22) One line like ["BTN_SOUTH", "south"]: when the device reports key 0x130, press
+/// south. The file holds a name, but we keep the number, because that is what the device
+/// sends.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(try_from = "(String, Button)")]
+pub struct KeyEntry {
+    pub code: u16,
+    pub button: Button,
+}
+
+/// (3.23) serde reads the pair, and this turns the name into its code. An unknown name
+/// becomes an error that quotes the name, and serde adds the line and column.
+impl TryFrom<(String, Button)> for KeyEntry {
+    type Error = String;
+
+    fn try_from((name, button): (String, Button)) -> Result<Self, String> {
+        let code = codes::parse_key(&name).ok_or_else(|| format!("unknown key name {name:?}"))?;
+        Ok(KeyEntry { code, button })
+    }
+}
+
+/// (3.24) Abs axes report where something is (a stick), Rel axes report how far it moved (a
+/// mouse). Their codes overlap, so we must remember which kind a code is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AxisKind {
+    Abs,
+    Rel,
+}
+
+/// (3.25) One axis line, ["ABS_X", "lthumb_x"] or with a range of its own, ["REL_X",
+/// "yaw_diff", 1023, -1023]. Without a range, an Abs axis asks the device for its range and
+/// a Rel axis is taken as already on our scale.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(try_from = "Vec<serde_json::Value>")]
+pub struct AxisEntry {
+    pub kind: AxisKind,
+    pub code: u16,
+    pub axis: Axis,
+    pub src: Option<AxisRange>,
+}
+
+/// (3.26) The two shapes mix strings and numbers, so serde hands us a loose list and we
+/// check it by hand. That way each mistake gets its own message instead of serde's "did not
+/// match".
+impl TryFrom<Vec<serde_json::Value>> for AxisEntry {
+    type Error = String;
+
+    fn try_from(items: Vec<serde_json::Value>) -> Result<Self, String> {
+        if items.len() != 2 && items.len() != 4 {
+            return Err(format!("an axis needs 2 or 4 items, got {}", items.len()));
+        }
+        let name = items[0].as_str().ok_or("the first item of an axis must be a name")?;
+        // (3.27) The second item must be one of our axis names (see Axis in state.rs).
+        let axis: Axis = serde_json::from_value(items[1].clone())
+            .map_err(|_| format!("{name}: unknown axis {}", items[1]))?;
+
+        // (3.28) With four items, the last two are the device's own range for this axis.
+        let src = if items.len() == 4 {
+            let number = |v: &serde_json::Value| v.as_i64().and_then(|n| i32::try_from(n).ok());
+            let (Some(min), Some(max)) = (number(&items[2]), number(&items[3])) else {
+                return Err(format!("{name}: the range must be two whole numbers"));
+            };
+            // (3.29) A range with no width would make remap divide by zero.
+            if min == max {
+                return Err(format!("{name}: a range from {min} to {max} has no width"));
+            }
+            Some(AxisRange::new(min, max))
+        } else {
+            None
+        };
+
+        // (3.30) The name decides the kind: an ABS_ name is absolute, a REL_ name is
+        // relative.
+        if let Some(code) = codes::parse_abs_axis(name) {
+            Ok(AxisEntry { kind: AxisKind::Abs, code, axis, src })
+        } else if let Some(code) = codes::parse_rel_axis(name) {
+            Ok(AxisEntry { kind: AxisKind::Rel, code, axis, src })
+        } else {
+            Err(format!("unknown axis name {name:?}"))
+        }
+    }
+}
+
+/// (3.31) The serial number the virtual pad reports: twelve hex digits in the file, six
+/// bytes in memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Serial(pub [u8; 6]);
+
+/// (3.32) Twelve hex digits to six bytes. Anything else is refused with the text quoted.
+impl TryFrom<String> for Serial {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        // (3.33) Check the length and ASCII first, so the slicing below can never split a
+        // character.
+        if text.len() != 12 || !text.is_ascii() {
+            return Err(format!("serial must be 12 hex digits, got {text:?}"));
+        }
+        let mut bytes = [0u8; 6];
+        for (i, byte) in bytes.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&text[i * 2..i * 2 + 2], 16)
+                .map_err(|_| format!("serial {text:?} is not hexadecimal"))?;
+        }
+        Ok(Serial(bytes))
+    }
+}
+
+impl Config {
+    /// (3.34) Read and check a config file. The error says which file, and the parse error
+    /// under it says what and where.
+    pub fn load(path: impl AsRef<Path>) -> Result<Config> {
+        let path = path.as_ref();
+        let text = fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
+        let config = Config::parse(&text).with_context(|| format!("bad config {}", path.display()))?;
+        Ok(config)
+    }
+
+    /// (3.35) Parse a config from text. Kept apart from load so tests can feed it strings.
+    pub fn parse(text: &str) -> Result<Config> {
+        let config: Config = serde_json::from_str(text)?;
+        // (3.36) Valid JSON with no devices could never do anything, so say so instead of
+        // running quietly.
+        if config.inputs.is_empty() {
+            bail!("the config lists no inputs, so there is nothing to merge");
+        }
+        Ok(config)
+    }
+
+    /// (3.37) Work out what the virtual pad has, from what the inputs map. A pad with no
+    /// gyro lines must not tell games it has a gyro.
+    pub fn derive_features(&self) -> EnabledFeatures {
+        let mut enabled = EnabledFeatures::default();
+
+        // (3.38) Every button and axis mapped by any device.
+        for input in &self.inputs {
+            enabled.buttons.extend(input.keys.iter().map(|k| k.button));
+            enabled.axes.extend(input.axes.iter().map(|a| a.axis));
+        }
+
+        let has = |axis| enabled.axes.contains(&axis);
+        let mut features = Vec::new();
+        if has(Axis::LeftThumbX) || has(Axis::LeftThumbY) {
+            features.push(Feature::LeftStick);
+        }
+        if has(Axis::RightThumbX) || has(Axis::RightThumbY) {
+            features.push(Feature::RightStick);
+        }
+        if has(Axis::Lt) {
+            features.push(Feature::LeftTrigger);
+        }
+        if has(Axis::Rt) {
+            features.push(Feature::RightTrigger);
+        }
+        // (3.39) The gyro and the accelerometer travel together in the report, so one
+        // brings the other.
+        if has(Axis::YawDiff) || has(Axis::PitchDiff) {
+            features.push(Feature::Gyroscope);
+            features.push(Feature::Accelerometer);
+        }
+        enabled.has_dpad = has(Axis::DpadX) || has(Axis::DpadY);
+        enabled.features.extend(features);
+        enabled
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// (3.40) A full config with three devices, including a mouse used as a gyro.
+    const EXAMPLE: &str = include_str!("../configs/gamesir.json");
+
+    /// (3.41) The example file loads, and its first key reads as the right code and button.
+    #[test]
+    fn the_example_config_loads() {
+        let config = Config::parse(EXAMPLE).unwrap();
+        assert_eq!(config.physical_type, PhysicalType::NintendoSwitchPro);
+        assert_eq!(config.gyro_max, 2800);
+        assert_eq!(config.serial, Serial([0xca, 0xfe, 0xf0, 0x0d, 0xff, 0xff]));
+        assert_eq!(config.inputs.len(), 3);
+        assert_eq!(config.inputs[0].keys.len(), 11);
+        assert_eq!(config.inputs[0].keys[0].code, 0x130);
+        assert_eq!(config.inputs[0].keys[0].button, Button::South);
+    }
+
+    /// (3.42) The mouse line is a relative axis with its own backwards range, while the
+    /// pad's sticks have none and will ask the device.
+    #[test]
+    fn the_mouse_is_a_gyro_with_a_backwards_range() {
+        let config = Config::parse(EXAMPLE).unwrap();
+        let yaw = config.inputs[2].axes[0];
+        assert_eq!(yaw.kind, AxisKind::Rel);
+        assert_eq!(yaw.axis, Axis::YawDiff);
+        assert_eq!(yaw.src, Some(AxisRange::new(1023, -1023)));
+        assert_eq!(config.inputs[0].axes[0].src, None);
+        assert_eq!(config.inputs[0].axes[0].kind, AxisKind::Abs);
+    }
+
+    /// (3.43) The example maps sticks, triggers and a gyro, so exactly those features are
+    /// claimed, plus the d-pad and all sixteen buttons.
+    #[test]
+    fn features_follow_the_mappings() {
+        let enabled = Config::parse(EXAMPLE).unwrap().derive_features();
+        let expected: Vec<Feature> = vec![
+            Feature::Accelerometer,
+            Feature::Gyroscope,
+            Feature::LeftStick,
+            Feature::RightStick,
+            Feature::LeftTrigger,
+            Feature::RightTrigger,
+        ];
+        for feature in &expected {
+            assert!(enabled.features.contains(feature), "{feature:?} missing");
+        }
+        assert_eq!(enabled.features.len(), expected.len());
+        assert!(enabled.has_dpad);
+        assert_eq!(enabled.buttons.len(), 16);
+        assert!(enabled.buttons.contains(&Button::L4));
+    }
+
+    /// (3.44) One stick and one button: only the left stick is claimed, and there is no
+    /// d-pad.
+    #[test]
+    fn a_pad_without_gyro_does_not_claim_one() {
+        let config = Config::parse(&with_input(
+            r#"{"source":"/x","axes":[["ABS_X","lthumb_x"]],"keys":[["BTN_SOUTH","south"]]}"#,
+        ))
+        .unwrap();
+        let enabled = config.derive_features();
+        assert_eq!(enabled.features.len(), 1);
+        assert!(enabled.features.contains(&Feature::LeftStick));
+        assert!(!enabled.has_dpad);
+    }
+
+    /// (3.45) A minimal config around one input entry, for the tests below.
+    fn with_input(input: &str) -> String {
+        format!(
+            r#"{{"physical_type":"standard","face_style":"hid","gyro_max":1,
+                 "serial":"000000000000","inputs":[{input}]}}"#
+        )
+    }
+
+    /// (3.46) A typo in a key name or an axis name ends up in the error message.
+    #[test]
+    fn typos_are_reported_by_name() {
+        let err = Config::parse(&with_input(r#"{"source":"/x","keys":[["BTN_SOTH","south"]]}"#)).unwrap_err();
+        assert!(err.to_string().contains("BTN_SOTH"), "{err}");
+
+        let err = Config::parse(&with_input(r#"{"source":"/x","axes":[["ABS_X","left_stik"]]}"#)).unwrap_err();
+        assert!(err.to_string().contains("left_stik"), "{err}");
+    }
+
+    /// (3.47) A range from 5 to 5 is refused.
+    #[test]
+    fn a_range_with_no_width_is_refused() {
+        let err = Config::parse(&with_input(r#"{"source":"/x","axes":[["REL_X","yaw_diff",5,5]]}"#)).unwrap_err();
+        assert!(err.to_string().contains("no width"), "{err}");
+    }
+
+    /// (3.48) Too short, not hex, and too long are all refused.
+    #[test]
+    fn bad_serials_are_refused() {
+        for serial in ["abc", "zzzzzzzzzzzz", "cafef00dffffff"] {
+            let text = format!(
+                r#"{{"physical_type":"standard","face_style":"hid","gyro_max":1,"serial":"{serial}",
+                    "inputs":[{{"source":"/x"}}]}}"#
+            );
+            assert!(Config::parse(&text).is_err(), "{serial} was accepted");
+        }
+    }
+}

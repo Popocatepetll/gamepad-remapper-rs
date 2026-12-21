@@ -3,6 +3,9 @@
 
 #![allow(dead_code)]
 
+mod codes;
+mod config;
+mod sinput;
 mod state;
 
 use anyhow::{Result, bail};
@@ -19,6 +22,17 @@ fn main() -> Result<()> {
         bail!("usage: gamepad-remapper <config.json>");
     };
 
-    log::info!("would read the settings from {config_path}");
+    // (3.49) Read and check the config before anything else, so a typo is reported before
+    // any device is touched.
+    let config = config::Config::load(&config_path)?;
+    // (3.50) Say what was read from the config, one line per device.
+    for input in &config.inputs {
+        log::info!(
+            "{}: {} keys, {} axes",
+            input.source,
+            input.keys.len(),
+            input.axes.len()
+        );
+    }
     Ok(())
 }
