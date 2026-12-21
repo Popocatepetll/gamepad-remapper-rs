@@ -1,6 +1,10 @@
 //! (1.1) gamepad-remapper: reads real input devices, merges them as a config file says, and
 //! presents the result to games as one virtual controller.
 
+#![allow(dead_code)]
+
+mod state;
+
 use anyhow::{Result, bail};
 
 fn main() -> Result<()> {
