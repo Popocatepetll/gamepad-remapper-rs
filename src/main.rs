@@ -11,15 +11,18 @@ mod input_device;
 mod sinput;
 mod state;
 mod uhid;
+mod watcher;
 
 use std::time::Duration;
 
 use anyhow::{Result, bail};
 
+use config::Config;
 use event_loop::{EventLoop, Source, Timer};
 use input_device::{InputDevice, Poll};
 use state::ControllerState;
 use uhid::VirtualPad;
+use watcher::DeviceWatcher;
 
 fn main() -> Result<()> {
     // (1.2) Log at info level unless RUST_LOG says otherwise; RUST_LOG=debug shows the
@@ -43,9 +46,9 @@ fn main() -> Result<()> {
     // (5.26) Anything else is the path of a config file.
     let config_path = first;
 
-    // (3.49) Read and check the config before anything else, so a typo is reported before
+    // (9.1) Read and check the config before anything else, so a typo is reported before
     // any device is touched.
-    let config = config::Config::load(&config_path)?;
+    let config = Config::load(&config_path)?;
     // (3.50) Say what was read from the config, one line per device.
     for input in &config.inputs {
         log::info!(
@@ -84,6 +87,10 @@ fn main() -> Result<()> {
         }
     }
 
+    // (9.2) Watch for devices being plugged in.
+    let watcher = DeviceWatcher::new(config.inputs.iter().map(|i| i.source.as_str()))?;
+    event_loop.register(watcher.fd(), Source::Inotify)?;
+
     // (7.32) One report every millisecond, like a wired pad.
     let timer = Timer::every(Duration::from_millis(1))?;
     event_loop.register(timer.fd(), Source::Timer)?;
@@ -115,10 +122,36 @@ fn main() -> Result<()> {
                 }
                 // (8.2) A game wrote to the virtual pad, usually to ask what it can do.
                 Source::Uhid => pad.handle_requests()?,
-                Source::Inotify => {}
+                Source::Inotify => {
+                    // (9.3) Something changed in /dev/input: try to open every missing
+                    // device.
+                    if watcher.changed() {
+                        connect_missing(&config, &mut devices, &event_loop)?;
+                    }
+                }
             }
         }
     }
+}
+
+/// (9.4) Try to open every device that is not connected. A failure is normal here (the file
+/// may appear before we are allowed to open it), so it is only a debug message, and the
+/// next change will try again.
+fn connect_missing(config: &Config, devices: &mut [Option<InputDevice>], event_loop: &EventLoop) -> Result<()> {
+    for (slot, input) in config.inputs.iter().enumerate() {
+        if devices[slot].is_some() {
+            continue;
+        }
+        match InputDevice::open(input) {
+            Ok(device) => {
+                event_loop.register(device.fd(), Source::Input(slot))?;
+                log::info!("connected {}", input.source);
+                devices[slot] = Some(device);
+            }
+            Err(e) => log::debug!("{} is not ready: {e:#}", input.source),
+        }
+    }
+    Ok(())
 }
 
 /// (5.27) Print every event of one device, to see which codes its buttons and axes use. The
