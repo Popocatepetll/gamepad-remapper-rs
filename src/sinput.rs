@@ -46,6 +46,7 @@ pub enum FaceStyle {
 /// (3.54) The capabilities a game can ask about, in the specification's order: a feature's
 /// position is its bit number. Rumble, LEDs and the touchpad are never switched on here,
 /// but they stay listed so the others keep their bit numbers.
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Feature {
     Rumble,

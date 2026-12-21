@@ -220,6 +220,7 @@ impl ControllerState {
 
     /// (2.25) Only for tests: put an axis exactly where a test wants it, without going
     /// through a device.
+    #[cfg(test)]
     pub fn set_axis(&mut self, axis: Axis, value: i32) {
         self.axes[axis as usize] = value;
     }

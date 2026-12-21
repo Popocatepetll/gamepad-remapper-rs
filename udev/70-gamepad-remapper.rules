@@ -1,0 +1,4 @@
+# (10.38) Let the person sitting at the computer use /dev/uhid, so gamepad-remapper can
+# create its virtual pad without running as root. uaccess grants it to the logged-in user
+# only.
+KERNEL=="uhid", SUBSYSTEM=="misc", TAG+="uaccess"

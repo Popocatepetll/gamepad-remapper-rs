@@ -1,8 +1,6 @@
 //! (1.1) gamepad-remapper: reads real input devices, merges them as a config file says, and
 //! presents the result to games as one virtual controller.
 
-#![allow(dead_code)]
-
 mod codes;
 mod config;
 mod evdev;
