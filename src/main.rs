@@ -6,11 +6,18 @@
 mod codes;
 mod config;
 mod evdev;
+mod event_loop;
 mod input_device;
 mod sinput;
 mod state;
 
+use std::time::Duration;
+
 use anyhow::{Result, bail};
+
+use event_loop::{EventLoop, Source, Timer};
+use input_device::{InputDevice, Poll};
+use state::ControllerState;
 
 fn main() -> Result<()> {
     // (1.2) Log at info level unless RUST_LOG says otherwise; RUST_LOG=debug shows the
@@ -47,30 +54,68 @@ fn main() -> Result<()> {
         );
     }
 
-    // (6.26) Open every device in the config. One that cannot be opened is skipped with a
-    // warning.
-    let mut devices = Vec::new();
-    for input in &config.inputs {
-        match input_device::InputDevice::open(input) {
-            Ok(device) => devices.push(device),
-            Err(e) => log::warn!("skipping {}: {e:#}", input.source),
+    // (7.29) From here on the program sleeps in epoll until a device, the timer or the
+    // virtual pad needs it.
+    let event_loop = EventLoop::new()?;
+
+    // (7.30) One slot per config input, in config order. None while that device is
+    // unplugged. A slot's number is also its epoll Source and its index in config.inputs.
+    let mut devices: Vec<Option<InputDevice>> = Vec::new();
+    for (slot, input) in config.inputs.iter().enumerate() {
+        match InputDevice::open(input) {
+            Ok(device) => {
+                event_loop.register(device.fd(), Source::Input(slot))?;
+                log::info!("connected {}", input.source);
+                devices.push(Some(device));
+            }
+            // (7.31) A missing device is not an error: it can be connected later.
+            Err(e) => {
+                log::warn!("not connected yet: {e:#}");
+                devices.push(None);
+            }
         }
     }
-    let mut state = state::ControllerState::new();
-    let mut last = String::new();
+
+    // (7.32) One report every millisecond, like a wired pad.
+    let timer = Timer::every(Duration::from_millis(1))?;
+    event_loop.register(timer.fd(), Source::Timer)?;
+
+    let mut state = ControllerState::new();
+    // (7.33) Until the virtual pad exists (step 8), the report is printed, and only when it
+    // changes.
+    let mut last_report = sinput::build_input_report(&state);
+
     loop {
-        // (6.27) Temporary: poll every device every 5 ms and print the report when it
-        // changes. It works, but wakes up 200 times a second for nothing; the next step
-        // replaces it with epoll.
-        for device in &mut devices {
-            device.poll(&mut state);
+        // (7.34) Sleep until something is ready, then handle each ready source.
+        for source in event_loop.wait(None)? {
+            match source {
+                Source::Input(slot) => {
+                    // (7.35) The device may have been dropped earlier in this same batch.
+                    let Some(device) = devices[slot].as_mut() else { continue };
+                    // (7.36) Unplugged: stop watching it and free its slot.
+                    if device.poll(&mut state) == Poll::Gone {
+                        log::warn!("lost {}", config.inputs[slot].source);
+                        event_loop.unregister(device.fd())?;
+                        devices[slot] = None;
+                    }
+                }
+                // (7.37) Time for a report. The tick must be acknowledged, or the timer
+                // stays ready and epoll wakes us at once, over and over.
+                Source::Timer => {
+                    timer.acknowledge();
+                    let report = sinput::build_input_report(&state);
+                    if report != last_report {
+                        println!("{report:?}");
+                        last_report = report;
+                    }
+                    // (7.38) Gyro movement has been reported, so start counting again from
+                    // zero.
+                    state.clear_motion();
+                }
+                // (7.39) Nothing creates these sources yet.
+                Source::Uhid | Source::Inotify => {}
+            }
         }
-        let now = format!("{:?}", sinput::build_input_report(&state));
-        if now != last {
-            println!("{now}");
-            last = now;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
 
