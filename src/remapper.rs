@@ -10,7 +10,7 @@ use crate::config::Config;
 use crate::event_loop::{EventLoop, Source, Timer};
 use crate::input_device::{InputDevice, Poll};
 use crate::sinput;
-use crate::state::{Axis, ControllerState};
+use crate::state::{Axis, Button, ControllerState};
 use crate::uhid::VirtualPad;
 use crate::watcher::DeviceWatcher;
 
@@ -25,13 +25,19 @@ pub struct View {
     pub pitch: i64,
     // (11.5) One entry per config input: is that device plugged in right now?
     pub connected: Vec<bool>,
+    // (14.23) Set when the user clicked a button in the window: the next key pressed
+    // becomes it.
+    pub learning: Option<Button>,
+    // (14.24) One line of news for the window: what was learned, saved or reset, or what
+    // went wrong.
+    pub message: String,
 }
 
 /// (11.6) The View behind a lock, shared by the engine thread and the window thread.
 pub type SharedView = Arc<Mutex<View>>;
 
 /// (11.7) Run the remapper until an error stops it. `view` is None without a window.
-pub fn run(config: Config, view: Option<SharedView>) -> Result<()> {
+pub fn run(mut config: Config, view: Option<SharedView>) -> Result<()> {
     // (11.8) Say what was read from the config, one line per device.
     for input in &config.inputs {
         log::info!(
@@ -91,6 +97,12 @@ pub fn run(config: Config, view: Option<SharedView>) -> Result<()> {
                         log::warn!("lost {}", config.inputs[slot].source);
                         event_loop.unregister(device.fd())?;
                         devices[slot] = None;
+                        continue;
+                    }
+                    // (14.25) A key went down: if the window is waiting to learn one, this
+                    // is it.
+                    if let (Some(code), Some(view)) = (device.last_key.take(), &view) {
+                        learn_key(view, &mut config, slot, code, device, &mut state);
                     }
                 }
                 // (11.17) Time for a report: acknowledge the tick, send the state, and show
@@ -126,6 +138,38 @@ fn publish(view: &SharedView, state: &ControllerState, devices: &[Option<InputDe
     view.yaw += i64::from(state.axis(Axis::YawDiff));
     view.pitch += i64::from(state.axis(Axis::PitchDiff));
     view.connected = devices.iter().map(Option::is_some).collect();
+}
+
+/// (14.26) Bind the key just pressed to the button the window is waiting for, and rebuild
+/// that device's rules on the spot.
+fn learn_key(
+    view: &SharedView,
+    config: &mut Config,
+    slot: usize,
+    code: u16,
+    device: &mut InputDevice,
+    state: &mut ControllerState,
+) {
+    let mut view = view.lock().unwrap();
+    // (14.27) Not learning: the key press was just a key press.
+    let Some(button) = view.learning.take() else { return };
+
+    // (14.28) The press that started this was already counted under the old rules, and its
+    // release will be counted under the new ones. Without releasing everything, the old
+    // button would never be let go.
+    config.assign_key(slot, code, button);
+    // (14.29) The rules changed while keys may be held: let go of everything so no button
+    // sticks.
+    state.release_all_buttons();
+    // (14.30) Name the key the way the kernel does, with its code, for example BTN_SOUTH
+    // (key 0x130).
+    let key = format!("{} (key {code:#05x})", crate::codes::key_name(code).unwrap_or("an unnamed key"));
+    let what = format!("{} ({button:?}) now follows {key}", button.label());
+    match device.reload(&config.inputs[slot]) {
+        Ok(()) => view.message = what.clone(),
+        Err(e) => view.message = format!("could not rebuild the mapping: {e}"),
+    }
+    log::info!("{what} on {}", config.inputs[slot].source);
 }
 
 /// (11.22) Try to open every device that is not connected. A failure is normal here (the

@@ -26,6 +26,37 @@ mod tests {
         assert_eq!(parse_key("ABS_X"), None);
     }
 
+    /// (14.6) From a number back to a name: we expect the modern name (BTN_SOUTH, not
+    /// BTN_A), and None for a number the header does not define.
+    #[test]
+    fn going_back_picks_the_most_specific_name() {
+        assert_eq!(key_name(0x130), Some("BTN_SOUTH"));
+        assert_eq!(key_name(0x133), Some("BTN_NORTH"));
+        assert_eq!(key_name(2), Some("KEY_1"));
+        assert_eq!(abs_axis_name(0x10), Some("ABS_HAT0X"));
+        assert_eq!(rel_axis_name(1), Some("REL_Y"));
+        assert_eq!(key_name(0xfff0), None);
+    }
+
+    /// (14.7) Round trip over every code: whatever name we give a number must read back as
+    /// the same number, or a saved config would change meaning.
+    #[test]
+    fn every_code_we_can_name_parses_back_to_itself() {
+        for code in 0..=0x2ff {
+            if let Some(name) = key_name(code) {
+                assert_eq!(parse_key(name), Some(code), "{name}");
+            }
+        }
+        for code in 0..=0x3f {
+            if let Some(name) = abs_axis_name(code) {
+                assert_eq!(parse_abs_axis(name), Some(code), "{name}");
+            }
+            if let Some(name) = rel_axis_name(code) {
+                assert_eq!(parse_rel_axis(name), Some(code), "{name}");
+            }
+        }
+    }
+
     /// (3.18) A typo and a table size (ABS_MAX) are both rejected instead of matching
     /// something close.
     #[test]

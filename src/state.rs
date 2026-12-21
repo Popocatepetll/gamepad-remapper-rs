@@ -29,6 +29,29 @@ pub enum Button {
 }
 
 impl Button {
+    /// (14.31) The letter printed on an Xbox-style pad, for messages in the window. "B
+    /// (East)" is quicker to understand than "East" alone.
+    pub fn label(self) -> &'static str {
+        match self {
+            Button::South => "A",
+            Button::East => "B",
+            Button::West => "X",
+            Button::North => "Y",
+            Button::LeftBumper => "LB",
+            Button::RightBumper => "RB",
+            Button::LeftStick => "left stick click",
+            Button::RightStick => "right stick click",
+            Button::Select => "select",
+            Button::Start => "start",
+            Button::Share => "share",
+            Button::Mode => "mode",
+            Button::L4 => "L4",
+            Button::R4 => "R4",
+            Button::L5 => "L5",
+            Button::R5 => "R5",
+        }
+    }
+
     /// (2.3) Every button in declaration order, for code that has to visit each one (the
     /// window's buttons, the label test). The array length makes the compiler check we did
     /// not forget one when the enum grows.
@@ -208,6 +231,12 @@ impl ControllerState {
         }
     }
 
+    /// (14.32) Let go of every button at once. Used whenever the key-to-button table
+    /// changes while keys may be held, so no button is left stuck down.
+    pub fn release_all_buttons(&mut self) {
+        self.buttons = 0;
+    }
+
     /// (2.23) True while the button's bit is set.
     pub fn is_pressed(&self, button: Button) -> bool {
         self.buttons & (1 << (button as u32)) != 0
@@ -300,6 +329,24 @@ mod tests {
         state.set_button(Button::South, Dir::Up);
         assert!(!state.is_pressed(Button::South));
         assert!(state.is_pressed(Button::R5));
+    }
+
+    /// (14.33) Every button needs a letter for the window's messages.
+    #[test]
+    fn every_button_has_a_label() {
+        for button in Button::ALL {
+            assert!(!button.label().is_empty(), "{button:?}");
+        }
+    }
+
+    /// (14.34) After release_all_buttons nothing is held, whatever was down before.
+    #[test]
+    fn releasing_all_buttons_lets_go_of_everything() {
+        let mut state = ControllerState::new();
+        state.set_button(Button::South, Dir::Down);
+        state.set_button(Button::L5, Dir::Down);
+        state.release_all_buttons();
+        assert!(!state.is_pressed(Button::South) && !state.is_pressed(Button::L5));
     }
 
     /// (2.35) Stick values replace each other, gyro values add up, and clear_motion empties

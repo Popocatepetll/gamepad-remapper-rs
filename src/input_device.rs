@@ -79,6 +79,9 @@ impl Mapping {
 pub struct InputDevice {
     device: EvdevDevice,
     mapping: Mapping,
+    // (14.20) The last key that went down on this device. The window's "press the key you
+    // want" reads it.
+    pub last_key: Option<u16>,
 }
 
 /// (6.9) What polling found when it stopped: Idle means everything was read and the device
@@ -95,12 +98,18 @@ impl InputDevice {
     pub fn open(config: &InputConfig) -> Result<InputDevice> {
         let device = EvdevDevice::open(&config.source, true, true)?;
         let mapping = Mapping::new(config, |code| device.abs_range(code))?;
-        Ok(InputDevice { device, mapping })
+        Ok(InputDevice { device, mapping, last_key: None })
     }
 
     /// (6.11) The file descriptor, so the event loop can wait on it.
     pub fn fd(&self) -> std::os::fd::RawFd {
         self.device.fd()
+    }
+
+    /// (14.21) Rebuild the mapping from a changed config without closing the device.
+    pub fn reload(&mut self, config: &InputConfig) -> io::Result<()> {
+        self.mapping = Mapping::new(config, |code| self.device.abs_range(code))?;
+        Ok(())
     }
 
     /// (6.12) Read everything the device has waiting and push the Actions into `state`.
@@ -116,6 +125,11 @@ impl InputDevice {
                 Ok(0) => return Poll::Gone,
                 Ok(n) => {
                     for event in InputEvent::parse_all(&buffer[..n]) {
+                        // (14.22) Remember every fresh key press (not releases or repeats)
+                        // for the window to learn from.
+                        if event.kind == EV_KEY && event.value == 1 {
+                            self.last_key = Some(event.code);
+                        }
                         if let Some(action) = self.mapping.translate(event) {
                             state.push_action(action);
                         }

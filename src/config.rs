@@ -165,6 +165,19 @@ impl Config {
         Ok(config)
     }
 
+    /// (14.8) Make key `code` on device `slot` press `button`. A button has only one key in
+    /// the whole config, and a key means only one button on its device, so both old
+    /// bindings go first.
+    pub fn assign_key(&mut self, slot: usize, code: u16, button: Button) {
+        for input in &mut self.inputs {
+            // (14.9) Take the button away from every device...
+            input.keys.retain(|k| k.button != button);
+        }
+        // (14.10) ...and take the key away from whatever button it pressed before.
+        self.inputs[slot].keys.retain(|k| k.code != code);
+        self.inputs[slot].keys.push(KeyEntry { code, button });
+    }
+
     /// (4.1) The part of the config that describes the virtual pad.
     pub fn output_config(&self) -> OutputConfig {
         OutputConfig {
@@ -255,6 +268,31 @@ mod tests {
         let button_for = |code: u16| config.inputs[0].keys.iter().find(|k| k.code == code).unwrap().button;
         assert_eq!(button_for(0x133), Button::West, "BTN_NORTH, pressed by X");
         assert_eq!(button_for(0x134), Button::North, "BTN_WEST, pressed by Y");
+    }
+
+    /// (14.11) Assigning the right bumper's key to South: South has only that key, the old
+    /// South key is unbound, and the right bumper button lost its key.
+    #[test]
+    fn assigning_a_key_moves_the_button_to_it() {
+        let mut config = Config::parse(include_str!("../configs/xbox-style.json")).unwrap();
+        config.assign_key(0, 0x137, Button::South);
+
+        let keys = &config.inputs[0].keys;
+        let south: Vec<u16> = keys.iter().filter(|k| k.button == Button::South).map(|k| k.code).collect();
+        assert_eq!(south, [0x137], "South has exactly one key now, the new one");
+        assert!(keys.iter().all(|k| k.button != Button::RightBumper || k.code != 0x137));
+        assert_eq!(keys.iter().filter(|k| k.code == 0x137).count(), 1, "a key means one thing");
+        assert!(!keys.iter().any(|k| k.code == 0x130));
+        assert!(!keys.iter().any(|k| k.button == Button::RightBumper));
+    }
+
+    /// (14.12) Repeating an assignment must not add a second copy of the key.
+    #[test]
+    fn assigning_the_same_key_again_changes_nothing() {
+        let mut config = Config::parse(include_str!("../configs/xbox-style.json")).unwrap();
+        let before = config.inputs[0].keys.len();
+        config.assign_key(0, 0x130, Button::South);
+        assert_eq!(config.inputs[0].keys.len(), before);
     }
 
     /// (3.42) The mouse line is a relative axis with its own backwards range, while the
