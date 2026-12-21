@@ -29,6 +29,22 @@ cargo run --release -- my-config.json
 Games now see a second controller called "Remapped Gamepad". The real pad is grabbed
 while the program runs, so only the virtual one reacts.
 
+### The window
+
+```bash
+cargo run --release -- gui my-config.json
+```
+
+Runs the same remapper and opens a window that draws the merged controller as it
+moves: buttons light up, sticks and triggers follow, the gyro dot gets kicked. A
+green dot per device says it is plugged in, a red one says it is not.
+
+To change a button without editing JSON: **click it** in the window (it gets an orange
+outline), then **press the key** you want for it on any of your devices. The window says
+what it learned, with the name and the code, for example
+`A (South) now follows BTN_SOUTH (key 0x130)`. **Save config** writes the result back to
+your config file, **Reset** forgets what you changed and reads the file again.
+
 ### Permissions
 
 The program needs to read your input devices and to write to `/dev/uhid`.
@@ -63,6 +79,13 @@ keyboard and whose gyro shows up as a mouse, merged back into one controller).
 * `"axes": [["ABS_X", "lthumb_x"]]` an axis; add `, min, max` to say the range
   yourself (`["REL_X", "yaw_diff", 1023, -1023]`, a backwards range flips it).
 * names are the kernel's, from `linux/input-event-codes.h`.
+
+## Things that tripped me up
+
+* The Linux Xbox driver reports the physical **X** button as `BTN_X`, which the kernel
+  defines as `BTN_NORTH`, so by name the left button is "north". The Xbox config swaps
+  them so X and Y end up where they are printed on the pad.
+* A trigger rests at the *bottom* of the scale in the SInput report, not the middle.
 
 ## Tests
 
