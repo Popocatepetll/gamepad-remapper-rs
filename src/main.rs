@@ -6,6 +6,7 @@
 mod codes;
 mod config;
 mod evdev;
+mod input_device;
 mod sinput;
 mod state;
 
@@ -45,7 +46,32 @@ fn main() -> Result<()> {
             input.axes.len()
         );
     }
-    Ok(())
+
+    // (6.26) Open every device in the config. One that cannot be opened is skipped with a
+    // warning.
+    let mut devices = Vec::new();
+    for input in &config.inputs {
+        match input_device::InputDevice::open(input) {
+            Ok(device) => devices.push(device),
+            Err(e) => log::warn!("skipping {}: {e:#}", input.source),
+        }
+    }
+    let mut state = state::ControllerState::new();
+    let mut last = String::new();
+    loop {
+        // (6.27) Temporary: poll every device every 5 ms and print the report when it
+        // changes. It works, but wakes up 200 times a second for nothing; the next step
+        // replaces it with epoll.
+        for device in &mut devices {
+            device.poll(&mut state);
+        }
+        let now = format!("{:?}", sinput::build_input_report(&state));
+        if now != last {
+            println!("{now}");
+            last = now;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 /// (5.27) Print every event of one device, to see which codes its buttons and axes use. The
