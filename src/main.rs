@@ -1,26 +1,21 @@
-//! (1.1) gamepad-remapper: reads real input devices, merges them as a config file says, and
-//! presents the result to games as one virtual controller.
+//! (11.1) gamepad-remapper: reads real input devices, merges them as a config file says,
+//! and presents the result to games as one virtual controller. This file only reads the
+//! command line and starts the engine (remapper.rs), with or without the window (gui.rs).
 
 mod codes;
 mod config;
 mod evdev;
 mod event_loop;
 mod input_device;
+mod remapper;
 mod sinput;
 mod state;
 mod uhid;
 mod watcher;
 
-use std::time::Duration;
-
 use anyhow::{Result, bail};
 
 use config::Config;
-use event_loop::{EventLoop, Source, Timer};
-use input_device::{InputDevice, Poll};
-use state::ControllerState;
-use uhid::VirtualPad;
-use watcher::DeviceWatcher;
 
 fn main() -> Result<()> {
     // (1.2) Log at info level unless RUST_LOG says otherwise; RUST_LOG=debug shows the
@@ -47,109 +42,7 @@ fn main() -> Result<()> {
     // (9.1) Read and check the config before anything else, so a typo is reported before
     // any device is touched.
     let config = Config::load(&config_path)?;
-    // (3.50) Say what was read from the config, one line per device.
-    for input in &config.inputs {
-        log::info!(
-            "{}: {} keys, {} axes",
-            input.source,
-            input.keys.len(),
-            input.axes.len()
-        );
-    }
-
-    // (7.29) From here on the program sleeps in epoll until a device, the timer or the
-    // virtual pad needs it.
-    let event_loop = EventLoop::new()?;
-
-    // (8.1) The virtual pad first: it exists even while no real device is plugged in, so a
-    // game never sees it disappear.
-    let mut pad = VirtualPad::create(&config)?;
-    event_loop.register(pad.fd(), Source::Uhid)?;
-    log::info!("virtual gamepad created");
-
-    // (7.30) One slot per config input, in config order. None while that device is
-    // unplugged. A slot's number is also its epoll Source and its index in config.inputs.
-    let mut devices: Vec<Option<InputDevice>> = Vec::new();
-    for (slot, input) in config.inputs.iter().enumerate() {
-        match InputDevice::open(input) {
-            Ok(device) => {
-                event_loop.register(device.fd(), Source::Input(slot))?;
-                log::info!("connected {}", input.source);
-                devices.push(Some(device));
-            }
-            // (7.31) A missing device is not an error: it can be connected later.
-            Err(e) => {
-                log::warn!("not connected yet: {e:#}");
-                devices.push(None);
-            }
-        }
-    }
-
-    // (9.2) Watch for devices being plugged in.
-    let watcher = DeviceWatcher::new(config.inputs.iter().map(|i| i.source.as_str()))?;
-    event_loop.register(watcher.fd(), Source::Inotify)?;
-
-    // (7.32) One report every millisecond, like a wired pad.
-    let timer = Timer::every(Duration::from_millis(1))?;
-    event_loop.register(timer.fd(), Source::Timer)?;
-
-    let mut state = ControllerState::new();
-
-    loop {
-        // (7.34) Sleep until something is ready, then handle each ready source.
-        for source in event_loop.wait(None)? {
-            match source {
-                Source::Input(slot) => {
-                    // (7.35) The device may have been dropped earlier in this same batch.
-                    let Some(device) = devices[slot].as_mut() else { continue };
-                    // (7.36) Unplugged: stop watching it and free its slot.
-                    if device.poll(&mut state) == Poll::Gone {
-                        log::warn!("lost {}", config.inputs[slot].source);
-                        event_loop.unregister(device.fd())?;
-                        devices[slot] = None;
-                    }
-                }
-                // (7.37) Time for a report. The tick must be acknowledged, or the timer
-                // stays ready and epoll wakes us at once, over and over.
-                Source::Timer => {
-                    timer.acknowledge();
-                    pad.send_report(&sinput::build_input_report(&state))?;
-                    // (7.38) Gyro movement has been reported, so start counting again from
-                    // zero.
-                    state.clear_motion();
-                }
-                // (8.2) A game wrote to the virtual pad, usually to ask what it can do.
-                Source::Uhid => pad.handle_requests()?,
-                Source::Inotify => {
-                    // (9.3) Something changed in /dev/input: try to open every missing
-                    // device.
-                    if watcher.changed() {
-                        connect_missing(&config, &mut devices, &event_loop)?;
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// (9.4) Try to open every device that is not connected. A failure is normal here (the file
-/// may appear before we are allowed to open it), so it is only a debug message, and the
-/// next change will try again.
-fn connect_missing(config: &Config, devices: &mut [Option<InputDevice>], event_loop: &EventLoop) -> Result<()> {
-    for (slot, input) in config.inputs.iter().enumerate() {
-        if devices[slot].is_some() {
-            continue;
-        }
-        match InputDevice::open(input) {
-            Ok(device) => {
-                event_loop.register(device.fd(), Source::Input(slot))?;
-                log::info!("connected {}", input.source);
-                devices[slot] = Some(device);
-            }
-            Err(e) => log::debug!("{} is not ready: {e:#}", input.source),
-        }
-    }
-    Ok(())
+    remapper::run(config, None)
 }
 
 /// (5.27) Print every event of one device, to see which codes its buttons and axes use. The
