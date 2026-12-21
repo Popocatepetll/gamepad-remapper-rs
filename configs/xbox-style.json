@@ -1,0 +1,34 @@
+{
+    "physical_type": "xbox_360",
+    "face_style": "xbox",
+    "gyro_max": 2000,
+    "serial": "0badc0de0001",
+    "inputs": [
+        {
+            "source": "/dev/input/by-id/usb-045e_XBOX_360_For_Windows_000000000001-event-joystick",
+            "keys": [
+                ["BTN_SOUTH", "south"],
+                ["BTN_EAST", "east"],
+                ["BTN_NORTH", "north"],
+                ["BTN_WEST", "west"],
+                ["BTN_TL", "left_bumper"],
+                ["BTN_TR", "right_bumper"],
+                ["BTN_SELECT", "select"],
+                ["BTN_START", "start"],
+                ["BTN_MODE", "mode"],
+                ["BTN_THUMBL", "left_stick"],
+                ["BTN_THUMBR", "right_stick"]
+            ],
+            "axes": [
+                ["ABS_X", "lthumb_x"],
+                ["ABS_Y", "lthumb_y"],
+                ["ABS_RX", "rthumb_x"],
+                ["ABS_RY", "rthumb_y"],
+                ["ABS_Z", "lt"],
+                ["ABS_RZ", "rt"],
+                ["ABS_HAT0X", "dpad_x"],
+                ["ABS_HAT0Y", "dpad_y"]
+            ]
+        }
+    ]
+}

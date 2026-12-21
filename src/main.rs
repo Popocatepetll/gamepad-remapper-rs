@@ -5,6 +5,7 @@
 
 mod codes;
 mod config;
+mod evdev;
 mod sinput;
 mod state;
 
@@ -16,11 +17,21 @@ fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
     let mut args = std::env::args().skip(1);
-    // (1.3) The config path is the one thing the program cannot guess. Without it, stop
-    // with a usage line instead of a panic.
-    let Some(config_path) = args.next() else {
-        bail!("usage: gamepad-remapper <config.json>");
+    // (5.24) The first argument is either a command (watch, gui) or the config path.
+    let Some(first) = args.next() else {
+        bail!("usage: gamepad-remapper <config.json>\n       gamepad-remapper watch <device>");
     };
+
+    // (5.25) `watch <device>` prints a device's raw events, to find out which code each
+    // button and axis has before writing a config.
+    if first == "watch" {
+        let Some(device) = args.next() else {
+            bail!("usage: gamepad-remapper watch /dev/input/by-id/<your device>");
+        };
+        return watch(&device);
+    }
+    // (5.26) Anything else is the path of a config file.
+    let config_path = first;
 
     // (3.49) Read and check the config before anything else, so a typo is reported before
     // any device is touched.
@@ -35,4 +46,29 @@ fn main() -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// (5.27) Print every event of one device, to see which codes its buttons and axes use. The
+/// device is not grabbed and reads block, because there is nothing else to do while
+/// waiting.
+fn watch(path: &str) -> Result<()> {
+    let mut device = evdev::EvdevDevice::open(path, false, false)?;
+    log::info!("watching {path}, press Ctrl-C to stop");
+
+    // (5.28) Room for many events per read.
+    let mut buffer = [0u8; 4096];
+    loop {
+        let n = device.read_raw(&mut buffer)?;
+        // (5.29) End of file: the device was unplugged.
+        if n == 0 {
+            bail!("the device went away");
+        }
+        for event in evdev::InputEvent::parse_all(&buffer[..n]) {
+            // (5.30) Type 0 is the "that is all for now" marker after each batch; printing
+            // it only adds noise.
+            if event.kind != 0 {
+                println!("type {} code {:#05x} value {}", event.kind, event.code, event.value);
+            }
+        }
+    }
 }

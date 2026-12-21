@@ -231,6 +231,21 @@ mod tests {
         assert_eq!(config.inputs[0].keys[0].button, Button::South);
     }
 
+    /// (5.1) The Xbox-style config: a d-pad and triggers, no gyro, and the Kreo pad's axis
+    /// codes (right stick on ABS_RX, left trigger on ABS_Z).
+    #[test]
+    fn the_xbox_style_config_has_no_gyro() {
+        let config = Config::parse(include_str!("../configs/xbox-style.json")).unwrap();
+        assert_eq!(config.physical_type, PhysicalType::Xbox360);
+        let enabled = config.derive_features();
+        assert!(enabled.has_dpad);
+        assert!(!enabled.features.contains(&Feature::Gyroscope));
+        assert!(enabled.features.contains(&Feature::RightTrigger));
+        let axes = &config.inputs[0].axes;
+        assert_eq!(axes[2].code, 3);
+        assert_eq!(axes[4].code, 2);
+    }
+
     /// (3.42) The mouse line is a relative axis with its own backwards range, while the
     /// pad's sticks have none and will ask the device.
     #[test]
