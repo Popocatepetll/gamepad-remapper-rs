@@ -6,6 +6,7 @@ mod codes;
 mod config;
 mod evdev;
 mod event_loop;
+mod gui;
 mod input_device;
 mod remapper;
 mod sinput;
@@ -13,19 +14,21 @@ mod state;
 mod uhid;
 mod watcher;
 
+use std::sync::{Arc, Mutex};
+
 use anyhow::{Result, bail};
 
 use config::Config;
 
 fn main() -> Result<()> {
-    // (1.2) Log at info level unless RUST_LOG says otherwise; RUST_LOG=debug shows the
-    // chatty messages.
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    // (12.28) Our own messages at info, other crates' only from warn up, because the
+    // window's libraries are chatty. RUST_LOG still overrides both.
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,gamepad_remapper=info")).init();
 
     let mut args = std::env::args().skip(1);
     // (5.24) The first argument is either a command (watch, gui) or the config path.
     let Some(first) = args.next() else {
-        bail!("usage: gamepad-remapper <config.json>\n       gamepad-remapper watch <device>");
+        bail!("usage: gamepad-remapper <config.json>\n       gamepad-remapper gui <config.json>\n       gamepad-remapper watch <device>");
     };
 
     // (5.25) `watch <device>` prints a device's raw events, to find out which code each
@@ -36,13 +39,47 @@ fn main() -> Result<()> {
         };
         return watch(&device);
     }
-    // (5.26) Anything else is the path of a config file.
-    let config_path = first;
+
+    // (12.29) `gui <config>` runs the same remapper with a window; a plain path runs it
+    // without one.
+    let show_window = first == "gui";
+    let config_path = if show_window {
+        let Some(path) = args.next() else {
+            bail!("usage: gamepad-remapper gui <config.json>");
+        };
+        path
+    } else {
+        first
+    };
 
     // (9.1) Read and check the config before anything else, so a typo is reported before
     // any device is touched.
     let config = Config::load(&config_path)?;
-    remapper::run(config, None)
+
+    // (12.30) Without a window, the engine runs on this thread until it stops.
+    if !show_window {
+        return remapper::run(config, None);
+    }
+
+    // (12.31) With a window, the engine runs on its own thread and the window on this one:
+    // most systems want windows on the main thread.
+    let names = config.inputs.iter().map(|i| short_name(&i.source)).collect();
+    // (12.32) The View is how the two threads talk. Each gets its own handle to it.
+    let view = Arc::new(Mutex::new(remapper::View::default()));
+    let for_engine = Arc::clone(&view);
+    std::thread::spawn(move || {
+        if let Err(e) = remapper::run(config, Some(for_engine)) {
+            eprintln!("Error: {e:#}");
+            std::process::exit(1);
+        }
+    });
+    gui::show(view, names).map_err(|e| anyhow::anyhow!("the window failed: {e}"))
+}
+
+/// (12.33) The last part of a device path, which is enough to tell devices apart in the
+/// window.
+fn short_name(source: &str) -> String {
+    source.rsplit('/').next().unwrap_or(source).to_string()
 }
 
 /// (5.27) Print every event of one device, to see which codes its buttons and axes use. The
